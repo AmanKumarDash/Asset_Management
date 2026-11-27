@@ -1445,7 +1445,7 @@ function WarehouseSelectionNotice({
       }}
     >
       <View className="flex-row items-center justify-between" style={{ gap: 16 }}>
-        {/* <View className="flex-1 flex-row items-center">
+        <View className="flex-1 flex-row items-center">
           <View
             className="mr-3 h-10 w-10 items-center justify-center rounded-[12px]"
             style={{ backgroundColor: adminTheme.infoBg }}
@@ -1464,7 +1464,7 @@ function WarehouseSelectionNotice({
                 : "Choose a warehouse first. After that, only the scanning screen will be shown."}
             </Text>
           </View>
-        </View> */}
+        </View>
 
         {warehouseName && onBack ? (
           <Pressable
@@ -1478,6 +1478,41 @@ function WarehouseSelectionNotice({
           </Pressable>
         ) : null}
       </View>
+    </View>
+  );
+}
+
+function MobileAuditProgressSummary({
+  found,
+  missing,
+  extra,
+}: {
+  found: number;
+  missing: number;
+  extra: number;
+}) {
+  const cards = [
+    { label: "Found", value: found, bg: "#EAF5DB", text: "#5D8B1F" },
+    { label: "Missing", value: missing, bg: "#FCE8E8", text: "#C0392B" },
+    { label: "Extra", value: extra, bg: "#FFF1DB", text: "#B7791F" },
+  ] as const;
+
+  return (
+    <View className="flex-row" style={{ gap: 10 }}>
+      {cards.map((card) => (
+        <View
+          key={card.label}
+          className="flex-1 items-center rounded-[14px] py-3"
+          style={{ backgroundColor: card.bg }}
+        >
+          <Text className="text-[18px] font-semibold" style={{ color: card.text }}>
+            {card.value}
+          </Text>
+          <Text className="mt-1 text-xs" style={{ color: card.text }}>
+            {card.label}
+          </Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -1650,6 +1685,14 @@ function MobileAuditScan() {
             <WarehouseSelectionNotice
               warehouseName={activeWarehouse?.name}
               onBack={goBackToWarehouseSelection}
+            />
+          </View>
+
+          <View className="px-4 pt-4">
+            <MobileAuditProgressSummary
+              found={summary.found}
+              missing={summary.missing}
+              extra={summary.extra}
             />
           </View>
 

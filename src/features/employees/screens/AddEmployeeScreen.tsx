@@ -135,7 +135,18 @@ function getAddressSubtitle(address: unknown) {
 
 function normalizeWarehouse(record: WarehouseApiRecord, index: number): WarehouseSummary {
   const id =
-    pickId(record, ["Id", "ID", "WarehouseId", "warehouseId"]) ??
+    // The warehouse API uses both `WarehouseId` and `WareHouseId` depending
+    // on the endpoint. Keep those IDs consistent with the access response.
+    pickId(record, [
+      "Id",
+      "ID",
+      "WarehouseId",
+      "warehouseId",
+      "WareHouseId",
+      "wareHouseId",
+      "WarehouseID",
+      "WareHouseID",
+    ]) ??
     `warehouse-${index + 1}`;
   const name =
     pickString(record, [
@@ -210,6 +221,8 @@ function toWarehouseId(value: unknown): string | null {
         "warehouseId",
         "WareHouseId",
         "wareHouseId",
+        "WarehouseID",
+        "WareHouseID",
         "Value",
         "value",
       ]) ?? null
@@ -262,6 +275,10 @@ function extractAssignedWarehouseIds(source: unknown) {
     record.WareHouseId,
     record.warehouseId,
     record.wareHouseId,
+    record.WarehouseID,
+    record.WareHouseID,
+    record.warehouseID,
+    record.wareHouseID,
   ];
 
   return Array.from(
@@ -814,7 +831,24 @@ export default function AddEmployeeScreen() {
         let warehouseAccess: string[] = [];
         try {
           const accessItems = await apiService.getWarehouseAccessByUser(editingUserId);
-          warehouseAccess = accessItems.map((item) => String(item.WareHouseId || item.WarehouseId));
+          warehouseAccess = Array.from(
+            new Set(
+              accessItems
+                .map((item) =>
+                  pickId(item, [
+                    "WareHouseId",
+                    "WarehouseId",
+                    "wareHouseId",
+                    "warehouseId",
+                    "WareHouseID",
+                    "WarehouseID",
+                    "wareHouseID",
+                    "warehouseID",
+                  ])
+                )
+                .filter((warehouseId): warehouseId is string => Boolean(warehouseId))
+            )
+          );
         } catch (accessError) {
           // If warehouse access fails to load, continue with empty access
           console.warn("Failed to load warehouse access:", accessError);
