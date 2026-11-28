@@ -1092,14 +1092,51 @@ function buildEmployeeReports(
       });
 
       const latestItem = sortedItems[0];
-      const referenceIds = Array.from(
+      const newestFirstReferenceIds = Array.from(
         new Set(sortedItems.map((item, index) => resolveReferenceId(item, index)))
       );
-      const savedSession = referenceIds
+      const savedSession =
+        savedSessions.find((session) => session.sessionId?.trim() === groupId) ??
+        newestFirstReferenceIds
         .map((referenceId) => sessionByReferenceId.get(referenceId))
         .find((session): session is PersistedAuditReportSession =>
           Boolean(session?.sessionId?.trim())
         );
+      const referenceIndexes = new Map<string, number>();
+      const earliestReferenceTimes = new Map<string, number>();
+      reportItems.forEach((item, index) => {
+        const currentReferenceId = resolveReferenceId(item, index);
+        if (!referenceIndexes.has(currentReferenceId)) {
+          referenceIndexes.set(currentReferenceId, index);
+        }
+
+        const scannedAt = new Date(item.ScanningDate ?? "").getTime();
+        if (Number.isFinite(scannedAt)) {
+          const previousTime = earliestReferenceTimes.get(currentReferenceId);
+          earliestReferenceTimes.set(
+            currentReferenceId,
+            previousTime === undefined ? scannedAt : Math.min(previousTime, scannedAt)
+          );
+        }
+      });
+      const chronologicalReferenceIds = [...newestFirstReferenceIds].sort((left, right) => {
+        const leftTime = earliestReferenceTimes.get(left);
+        const rightTime = earliestReferenceTimes.get(right);
+        if (leftTime !== undefined && rightTime !== undefined && leftTime !== rightTime) {
+          return leftTime - rightTime;
+        }
+        return (referenceIndexes.get(left) ?? 0) - (referenceIndexes.get(right) ?? 0);
+      });
+      const remainingReferenceIds = new Set(newestFirstReferenceIds);
+      const sessionOrderedReferenceIds = (savedSession?.referenceIds ?? [])
+        .map((referenceId) => referenceId.trim())
+        .filter((referenceId) => remainingReferenceIds.delete(referenceId));
+      const referenceIds = [
+        ...sessionOrderedReferenceIds,
+        ...chronologicalReferenceIds.filter((referenceId) =>
+          remainingReferenceIds.delete(referenceId)
+        ),
+      ];
       const sessionId =
         forcedSessionId?.trim() ||
         (latestItem ? resolveSessionId(latestItem) : null) ||
@@ -1108,7 +1145,16 @@ function buildEmployeeReports(
       const referenceId = referenceIds.length > 0 ? referenceIds.join(", ") : groupId;
       const observedAt = latestItem?.ScanningDate ?? null;
       const warehouseIds = Array.from(
-        new Set(sortedItems.map((item) => String(item.WareHouseId)).filter(Boolean))
+        new Set(
+          referenceIds
+            .map((currentReferenceId) => {
+              const warehouseItem = sortedItems.find(
+                (item, index) => resolveReferenceId(item, index) === currentReferenceId
+              );
+              return warehouseItem ? String(warehouseItem.WareHouseId) : "";
+            })
+            .filter(Boolean)
+        )
       );
       const warehouseLabels = getWarehouseLabels(warehouseIds, accessibleWarehouses);
       const location =

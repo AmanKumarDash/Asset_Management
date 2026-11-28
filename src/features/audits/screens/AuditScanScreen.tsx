@@ -6,7 +6,7 @@ import { WarehouseSummary } from "@/models/warehouse";
 import { MqttConnectionStatus } from "@/network/mqttService";
 import { adminTheme } from "@/theme/adminTheme";
 import { Feather } from "@expo/vector-icons";
-import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
+import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from "expo-camera";
 import { ComponentProps, useEffect, useMemo, useRef } from "react";
 import {
@@ -180,6 +180,16 @@ function getSelectedWarehouseSummary(
   return `${selectedNames[0]} +${selectedNames.length - 1} more`;
 }
 
+function getWarehouseNamesInScanOrder(
+  warehouses: WarehouseSummary[],
+  warehouseIds: string[]
+) {
+  return warehouseIds
+    .map((warehouseId) => getWarehouseById(warehouses, warehouseId)?.name)
+    .filter((name): name is string => Boolean(name))
+    .join(", ");
+}
+
 // Returns the empty-state message shown when there are no scan items to display.
 function getEmptyStateDescription(phase: AuditPhase) {
   if (phase === "submitted") {
@@ -303,14 +313,30 @@ function CameraBarcodeFeed({
 }) {
   const [permission, requestPermission] = useCameraPermissions();
   const scanBeepPlayer = useAudioPlayer(require("../../../../assets/sounds/scan-beep.wav"));
+  const scanBeepStatus = useAudioPlayerStatus(scanBeepPlayer);
   const scanArmedRef = useRef(true);
+  const [audioModeReady, setAudioModeReady] = useState(false);
   const [candidateValue, setCandidateValue] = useState<string | null>(null);
   const [recentScan, setRecentScan] = useState<string | null>(null);
   const [scanPaused, setScanPaused] = useState(false);
   const canShowCamera = isScanning && enabled && permission?.granted;
 
   useEffect(() => {
-    void setAudioModeAsync({ playsInSilentMode: true });
+    let isMounted = true;
+
+    void setAudioModeAsync({ playsInSilentMode: true })
+      .then(() => {
+        if (isMounted) {
+          setAudioModeReady(true);
+        }
+      })
+      .catch((error) => {
+        console.warn("Unable to configure camera scan audio:", error);
+      });
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -351,11 +377,16 @@ function CameraBarcodeFeed({
       return;
     }
 
+    // Camera callbacks can arrive before the bundled sound and audio session are ready.
+    // Ignore those callbacks so the first accepted scan can always play its beep.
+    if (!scanBeepStatus.isLoaded || !audioModeReady) {
+      return;
+    }
+
     scanArmedRef.current = false;
-    void scanBeepPlayer
-      .seekTo(0)
-      .then(() => scanBeepPlayer.play())
-      .catch(() => undefined);
+    void scanBeepPlayer.seekTo(0).then(() => scanBeepPlayer.play()).catch((error) => {
+      console.warn("Unable to play camera scan beep:", error);
+    });
     setCandidateValue(value);
     setScanPaused(true);
   };
@@ -416,7 +447,6 @@ function CameraBarcodeFeed({
                 "aztec",
                 "ean13",
                 "ean8",
-                "qr",
                 "pdf417",
                 "upc_e",
                 "datamatrix",
@@ -699,7 +729,7 @@ function MultiSourceScanWorkspace({
               {phase === "idle"
                 ? "Start multi-source scan"
                 : phase === "paused"
-                  ? "Start multi-source scan"
+                  ? "Resume Audit"
                   : "Start new scan"}
             </Text>
           </Pressable>
@@ -1137,21 +1167,26 @@ function SubmitActionButton({
 }
 
 function PauseActionButton({
+  phase,
   canPause,
   isPausing,
   onPauseAudit,
+  onResumeAudit,
   mobile = false,
 }: {
+  phase: AuditPhase;
   canPause: boolean;
   isPausing: boolean;
   onPauseAudit: () => void;
+  onResumeAudit: () => void;
   mobile?: boolean;
 }) {
-  const disabled = !canPause || isPausing;
+  const isPaused = phase === "paused";
+  const disabled = (!isPaused && !canPause) || isPausing;
 
   return (
     <Pressable
-      onPress={onPauseAudit}
+      onPress={isPaused ? onResumeAudit : onPauseAudit}
       disabled={disabled}
       className={`items-center rounded-[14px] border ${
         mobile ? "px-5 py-4" : "px-4 py-4"
@@ -1165,7 +1200,7 @@ function PauseActionButton({
         className={`${mobile ? "text-base" : "text-[16px]"} font-semibold`}
         style={{ color: disabled ? adminTheme.mutedText : adminTheme.primary }}
       >
-        {isPausing ? "Pausing..." : "Pause Audit"}
+        {isPausing ? "Pausing..." : isPaused ? "Resume Audit" : "Pause Audit"}
       </Text>
     </Pressable>
   );
@@ -1311,6 +1346,7 @@ function DesktopProgressCard({
   isRestartingAudit,
   totalAssets,
   onPauseAudit,
+  onResumeAudit,
   onRestartAudit,
   onSubmitAudit,
   hasNextWarehouse,
@@ -1327,6 +1363,7 @@ function DesktopProgressCard({
   isRestartingAudit: boolean;
   totalAssets: number;
   onPauseAudit: () => void;
+  onResumeAudit: () => void;
   onRestartAudit: () => Promise<boolean>;
   onSubmitAudit: () => void;
   hasNextWarehouse: boolean;
@@ -1399,9 +1436,11 @@ function DesktopProgressCard({
 
       <View className="mt-4">
         <PauseActionButton
+          phase={phase}
           canPause={canPause}
           isPausing={isPausingAudit}
           onPauseAudit={onPauseAudit}
+          onResumeAudit={onResumeAudit}
         />
         {phase === "paused" || phase === "scanning" ? (
           <View className="mt-3">
@@ -1431,9 +1470,11 @@ function DesktopProgressCard({
 // Shows a boxed notice describing current warehouse selection status and back navigation.
 function WarehouseSelectionNotice({
   warehouseName,
+  isReportReady = false,
   onBack,
 }: {
   warehouseName?: string | null;
+  isReportReady?: boolean;
   onBack?: () => void;
 }) {
   return (
@@ -1454,12 +1495,16 @@ function WarehouseSelectionNotice({
           </View>
           <View className="flex-1">
             <Text className="text-[16px] font-semibold" style={{ color: adminTheme.slate }}>
-              {warehouseName
+              {isReportReady && warehouseName
+                ? `Combined report: ${warehouseName}`
+                : warehouseName
                 ? `${warehouseName} selected`
                 : "Select a warehouse to continue"}
             </Text>
             <Text className="mt-1 text-sm leading-5" style={{ color: adminTheme.slateSoft }}>
-              {warehouseName
+              {isReportReady
+                ? "The audit report includes assets from all scanned warehouses."
+                : warehouseName
                 ? "The warehouse-specific scan screen is active now. Use back to return to the warehouse list."
                 : "Choose a warehouse first. After that, only the scanning screen will be shown."}
             </Text>
@@ -1541,6 +1586,7 @@ function MobileAuditScan() {
     resetAudit,
     summary,
     auditWarehouseId,
+    auditWarehouseIds,
     hasNextWarehouse,
     expectedAssetCount,
     isPreparingWarehouse,
@@ -1577,6 +1623,11 @@ function MobileAuditScan() {
     isPreparingWarehouse;
   const activeWarehouseId = auditWarehouseId;
   const activeWarehouse = getWarehouseById(warehouses, activeWarehouseId) ?? selectedWarehouse;
+  const isFinalCombinedReport =
+    auditPhase === "submitted" && auditWarehouseIds.length > 1 && !hasNextWarehouse;
+  const auditHeaderWarehouseName = isFinalCombinedReport
+    ? getWarehouseNamesInScanOrder(warehouses, auditWarehouseIds) || activeWarehouse?.name
+    : activeWarehouse?.name;
   const hasSelectedWarehouse = Boolean(activeWarehouseId);
   const totalAssets = hasSelectedWarehouse
     ? getSelectedWarehouseTotalAssets(activeWarehouse, expectedAssetCount)
@@ -1591,6 +1642,12 @@ function MobileAuditScan() {
     const targetMachineId = auditMqttMachineId ?? selectedMachine?.id ?? null;
     const targetMachine = rfidMachines.find((machine) => machine.id === targetMachineId);
     return restartAudit(targetMachineId, targetMachine?.topic ?? null);
+  };
+  const resumeAuditWithSelectedMachine = () => {
+    if (!activeWarehouseId) return;
+    const targetMachineId = auditMqttMachineId ?? selectedMachine?.id ?? null;
+    const targetMachine = rfidMachines.find((machine) => machine.id === targetMachineId);
+    void startAudit(activeWarehouseId, targetMachine?.topic, targetMachineId);
   };
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -1683,7 +1740,8 @@ function MobileAuditScan() {
         <>
           <View className="px-4 pt-4">
             <WarehouseSelectionNotice
-              warehouseName={activeWarehouse?.name}
+              warehouseName={auditHeaderWarehouseName}
+              isReportReady={isFinalCombinedReport}
               onBack={goBackToWarehouseSelection}
             />
           </View>
@@ -1850,9 +1908,11 @@ function MobileAuditScan() {
             />
             <View className="mt-3" />
             <PauseActionButton
+              phase={auditPhase}
               canPause={canPause}
               isPausing={isPausingAudit}
               onPauseAudit={pauseAudit}
+              onResumeAudit={resumeAuditWithSelectedMachine}
               mobile
             />
             {auditPhase === "paused" || auditPhase === "scanning" ? (
@@ -1911,6 +1971,7 @@ function DesktopAuditScan({ width }: { width: number }) {
     resetAudit,
     summary,
     auditWarehouseId,
+    auditWarehouseIds,
     hasNextWarehouse,
     expectedAssetCount,
     isPreparingWarehouse,
@@ -1948,6 +2009,11 @@ function DesktopAuditScan({ width }: { width: number }) {
     isPreparingWarehouse;
   const activeWarehouseId = auditWarehouseId;
   const activeWarehouse = getWarehouseById(warehouses, activeWarehouseId) ?? selectedWarehouse;
+  const isFinalCombinedReport =
+    auditPhase === "submitted" && auditWarehouseIds.length > 1 && !hasNextWarehouse;
+  const auditHeaderWarehouseName = isFinalCombinedReport
+    ? getWarehouseNamesInScanOrder(warehouses, auditWarehouseIds) || activeWarehouse?.name
+    : activeWarehouse?.name;
   const hasSelectedWarehouse = Boolean(activeWarehouseId);
   const totalAssets = hasSelectedWarehouse
     ? getSelectedWarehouseTotalAssets(activeWarehouse, expectedAssetCount)
@@ -1962,6 +2028,12 @@ function DesktopAuditScan({ width }: { width: number }) {
     const targetMachineId = auditMqttMachineId ?? selectedMachine?.id ?? null;
     const targetMachine = rfidMachines.find((machine) => machine.id === targetMachineId);
     return restartAudit(targetMachineId, targetMachine?.topic ?? null);
+  };
+  const resumeAuditWithSelectedMachine = () => {
+    if (!activeWarehouseId) return;
+    const targetMachineId = auditMqttMachineId ?? selectedMachine?.id ?? null;
+    const targetMachine = rfidMachines.find((machine) => machine.id === targetMachineId);
+    void startAudit(activeWarehouseId, targetMachine?.topic, targetMachineId);
   };
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -2004,12 +2076,14 @@ function DesktopAuditScan({ width }: { width: number }) {
             style={{ color: adminTheme.slate }}
           >
             {hasSelectedWarehouse
-              ? activeWarehouse?.name ?? auditScanOverview.title
+              ? auditHeaderWarehouseName ?? auditScanOverview.title
               : auditScanOverview.title}
           </Text>
           <Text className="mt-1 text-base" style={{ color: adminTheme.slateSoft }}>
             {hasSelectedWarehouse
-              ? "Warehouse scan"
+              ? isFinalCombinedReport
+                ? "Combined warehouse report"
+                : "Warehouse scan"
               : auditScanOverview.desktopMeta}
           </Text>
         </View>
@@ -2070,7 +2144,8 @@ function DesktopAuditScan({ width }: { width: number }) {
         <>
           <View className="mb-5">
             <WarehouseSelectionNotice
-              warehouseName={activeWarehouse?.name}
+              warehouseName={auditHeaderWarehouseName}
+              isReportReady={isFinalCombinedReport}
               onBack={goBackToWarehouseSelection}
             />
           </View>
@@ -2110,6 +2185,7 @@ function DesktopAuditScan({ width }: { width: number }) {
                 isRestartingAudit={isRestartingAudit}
                 totalAssets={totalAssets}
                 onPauseAudit={pauseAudit}
+                onResumeAudit={resumeAuditWithSelectedMachine}
                 onRestartAudit={restartAuditWithSelectedMachine}
                 onSubmitAudit={submitAudit}
                 hasNextWarehouse={hasNextWarehouse}

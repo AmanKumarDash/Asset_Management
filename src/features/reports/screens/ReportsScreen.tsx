@@ -18,11 +18,12 @@ import {
 import { adminTheme } from "@/theme/adminTheme";
 import { Feather } from "@expo/vector-icons";
 import { router } from "expo-router";
-import { ReactNode, useCallback, useEffect, useMemo } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
 import {
   ActivityIndicator,
   Alert,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -296,6 +297,117 @@ function WarehouseSectionHeader({
           Found {section.summary.found} / Missing {section.summary.missing} / Extra{" "}
           {section.summary.extra} / Expected {expected}
         </Text>
+      </View>
+    </View>
+  );
+}
+
+function WarehouseReportNavigator({
+  sections,
+  activeIndex,
+  onNavigate,
+}: {
+  sections: LatestAuditReportWarehouseSection[];
+  activeIndex: number;
+  onNavigate: (index: number) => void;
+}) {
+  const trackWidthRef = useRef(0);
+  const [trackWidth, setTrackWidth] = useState(0);
+  const startXRef = useRef(0);
+  const latestPropsRef = useRef({ sections, onNavigate });
+  latestPropsRef.current = { sections, onNavigate };
+  trackWidthRef.current = trackWidth;
+  const thumbSize = 20;
+
+  const selectFromX = useCallback((x: number) => {
+    const { sections: currentSections, onNavigate: navigate } = latestPropsRef.current;
+    if (currentSections.length < 2 || trackWidthRef.current <= thumbSize) return;
+
+    const usableWidth = trackWidthRef.current - thumbSize;
+    const ratio = Math.max(0, Math.min(1, (x - thumbSize / 2) / usableWidth));
+    navigate(Math.round(ratio * (currentSections.length - 1)));
+  }, []);
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: (event) => {
+          startXRef.current = event.nativeEvent.locationX;
+          selectFromX(startXRef.current);
+        },
+        onPanResponderMove: (_event, gestureState) => {
+          selectFromX(startXRef.current + gestureState.dx);
+        },
+      }),
+    [selectFromX]
+  );
+
+  if (sections.length < 2) return null;
+
+  const safeActiveIndex = Math.min(activeIndex, sections.length - 1);
+  const currentSection = sections[safeActiveIndex];
+  const thumbLeft =
+    thumbSize / 2 +
+    Math.max(0, trackWidthRef.current - thumbSize) *
+      (safeActiveIndex / Math.max(sections.length - 1, 1));
+
+  return (
+    <View
+      className="mx-4 mt-3 rounded-[14px] border px-3 py-2"
+      style={{ borderColor: adminTheme.border, backgroundColor: adminTheme.surface }}
+    >
+      <View className="flex-row items-center justify-between">
+        <Text className="text-xs font-semibold" style={{ color: adminTheme.muted }}>
+          Drag to warehouse
+        </Text>
+        <Text className="text-xs font-medium" style={{ color: adminTheme.slateSoft }}>
+          {activeIndex + 1} of {sections.length}
+        </Text>
+      </View>
+      <Text
+        className="mt-1 text-sm font-semibold"
+        numberOfLines={1}
+        style={{ color: adminTheme.slate }}
+      >
+        {currentSection?.warehouseName}
+      </Text>
+      <View
+        className="mt-1 h-8 justify-center"
+        onLayout={(event) => {
+          setTrackWidth(event.nativeEvent.layout.width);
+        }}
+        {...panResponder.panHandlers}
+      >
+        <View
+          className="absolute h-[3px] rounded-full"
+          style={{ left: thumbSize / 2, right: thumbSize / 2, backgroundColor: adminTheme.border }}
+        />
+        {sections.map((section, index) => {
+          const left =
+            thumbSize / 2 +
+            Math.max(0, trackWidthRef.current - thumbSize) *
+              (index / Math.max(sections.length - 1, 1));
+          return (
+            <View
+              key={`${section.warehouseId ?? section.warehouseName}-${index}`}
+              className="absolute h-2 w-2 rounded-full"
+              style={{
+                left: left - 4,
+                backgroundColor: index === safeActiveIndex ? adminTheme.primary : adminTheme.muted,
+              }}
+            />
+          );
+        })}
+        <View
+          pointerEvents="none"
+          className="absolute h-5 w-5 rounded-full border-2 bg-white"
+          style={{
+            left: thumbLeft - thumbSize / 2,
+            borderColor: adminTheme.primary,
+          }}
+        />
       </View>
     </View>
   );
@@ -1740,11 +1852,28 @@ function MobileReports({
     () => filterReportSections(report, searchTerm, statusFilter),
     [report, searchTerm, statusFilter]
   );
+  const reportScrollRef = useRef<ScrollView>(null);
+  const sectionOffsetsRef = useRef<number[]>([]);
+  const sectionsContainerOffsetRef = useRef(0);
+  const [activeSectionIndex, setActiveSectionIndex] = useState(0);
   const [startDate, setStartDate] = useState<Date | null>(null);
 const [endDate, setEndDate] = useState<Date | null>(null);
 const [openStart, setOpenStart] = useState(false);
 const [openEnd, setOpenEnd] = useState(false);
 const [loadingReport, setLoadingReport] = useState(false);
+
+  const navigateToWarehouseSection = useCallback((index: number) => {
+    setActiveSectionIndex(index);
+    const sectionY = sectionOffsetsRef.current[index];
+    if (sectionY !== undefined) {
+      reportScrollRef.current?.scrollTo({ y: Math.max(0, sectionY - 8), animated: false });
+    }
+  }, []);
+
+  useEffect(() => {
+    setActiveSectionIndex(0);
+    sectionOffsetsRef.current = [];
+  }, [searchTerm, statusFilter, report]);
 
 async function handleFetchReportByDate() {
   if (!startDate || !endDate) {
@@ -1806,16 +1935,43 @@ async function handleFetchReportByDate() {
         </View>
       </View>
 
+      <WarehouseReportNavigator
+        sections={filteredSections}
+        activeIndex={activeSectionIndex}
+        onNavigate={navigateToWarehouseSection}
+      />
+
       <ScrollView
+        ref={reportScrollRef}
         className="flex-1"
         contentContainerStyle={{ paddingBottom: 20 }}
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={100}
+        onScroll={(event) => {
+          const visibleY = event.nativeEvent.contentOffset.y + 80;
+          let nextIndex = 0;
+          for (let index = 0; index < sectionOffsetsRef.current.length; index += 1) {
+            const sectionY = sectionOffsetsRef.current[index];
+            if (sectionY !== undefined && sectionY <= visibleY) {
+              nextIndex = index;
+            } else if (sectionY !== undefined) {
+              break;
+            }
+          }
+          setActiveSectionIndex((current) => current === nextIndex ? current : nextIndex);
+        }}
       >
         <View className="px-4 pt-4">
           <SummaryCard report={report} mobile />
         </View>
 
-        <View className="flex-1 px-4 pt-4" style={{ minHeight: 0 }}>
+        <View
+          className="flex-1 px-4 pt-4"
+          style={{ minHeight: 0 }}
+          onLayout={(event) => {
+            sectionsContainerOffsetRef.current = event.nativeEvent.layout.y;
+          }}
+        >
           <Text className="mb-3 text-[18px] font-semibold" style={{ color: adminTheme.slate }}>
             Audit results ({report.items.length})
           </Text>
@@ -1920,7 +2076,14 @@ async function handleFetchReportByDate() {
 
           {filteredSections.length > 0 ? (
             filteredSections.map((section, sectionIndex) => (
-              <View key={`${section.warehouseId ?? section.warehouseName}-${sectionIndex}`} className={sectionIndex < filteredSections.length - 1 ? "mb-5" : ""}>
+              <View
+                key={`${section.warehouseId ?? section.warehouseName}-${sectionIndex}`}
+                className={sectionIndex < filteredSections.length - 1 ? "mb-5" : ""}
+                onLayout={(event) => {
+                  sectionOffsetsRef.current[sectionIndex] =
+                    sectionsContainerOffsetRef.current + event.nativeEvent.layout.y;
+                }}
+              >
                 <WarehouseSectionHeader section={section} mobile />
                 {section.items.map((item, index) => (
                   <View key={`${item.id}-${index}`} className={index < section.items.length - 1 ? "mb-3" : ""}>

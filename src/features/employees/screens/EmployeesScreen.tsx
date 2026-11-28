@@ -412,7 +412,7 @@ function LoadMoreFooter({
 }) {
   if (isLoadingMore) {
     return (
-      <View className="items-center py-5">
+      <View className="h-12 items-center justify-center">
         <ActivityIndicator size="small" color={adminTheme.primary} />
       </View>
     );
@@ -420,13 +420,16 @@ function LoadMoreFooter({
 
   if (!hasMore) {
     return (
-      <Text className="py-5 text-center text-sm" style={{ color: adminTheme.muted }}>
-        All employees loaded
-      </Text>
+      <View className="h-12 items-center justify-center">
+        <Text className="text-center text-sm" style={{ color: adminTheme.muted }}>
+          All employees loaded
+        </Text>
+      </View>
     );
   }
 
-  return null;
+  // Keep the footer's space stable so loading state changes do not move the scroll edge.
+  return <View className="h-12" />;
 }
 
 function DetailRow({
@@ -970,6 +973,7 @@ export default function EmployeesScreen() {
   const [currentPage, setCurrentPage] = useState(0);
   const [totalEmployeeRows, setTotalEmployeeRows] = useState<number | null>(null);
   const employeeRequestIdRef = useRef(0);
+  const loadingMoreRef = useRef(false);
   const [employeeToDelete, setEmployeeToDelete] =
     useState<EmployeeListEntry | null>(null);
   const [employeeNotice, setEmployeeNotice] = useState<EmployeeNotice | null>(null);
@@ -1051,11 +1055,13 @@ export default function EmployeesScreen() {
     employeeRequestIdRef.current = requestId;
 
     if (replace) {
+      loadingMoreRef.current = false;
       setLoading(true);
       setHasMoreEmployees(true);
       setCurrentPage(0);
       setTotalEmployeeRows(null);
     } else {
+      loadingMoreRef.current = true;
       setLoadingMore(true);
     }
 
@@ -1103,6 +1109,7 @@ export default function EmployeesScreen() {
       console.error(error);
     } finally {
       if (employeeRequestIdRef.current === requestId) {
+        loadingMoreRef.current = false;
         setLoading(false);
         setLoadingMore(false);
       }
@@ -1114,10 +1121,11 @@ export default function EmployeesScreen() {
   }, [fetchUsersPage]);
 
   const loadMoreEmployees = useCallback(() => {
-    if (loading || loadingMore || !hasMoreEmployees) {
+    if (loading || loadingMore || loadingMoreRef.current || !hasMoreEmployees) {
       return;
     }
 
+    loadingMoreRef.current = true;
     void fetchUsersPage(currentPage + 1);
   }, [
     currentPage,
@@ -1132,20 +1140,6 @@ export default function EmployeesScreen() {
       void fetchUsers();
     }, [fetchUsers])
   );
-
-  useEffect(() => {
-    if (loading || loadingMore || !hasMoreEmployees || currentPage < 1) {
-      return;
-    }
-
-    void fetchUsersPage(currentPage + 1);
-  }, [
-    currentPage,
-    fetchUsersPage,
-    hasMoreEmployees,
-    loading,
-    loadingMore,
-  ]);
 
   useEffect(() => {
     const routeNotice = Array.isArray(notice) ? notice[0] : notice;
