@@ -8,6 +8,7 @@ import {
   AuditReportTone,
   AuditSummary,
   WarehouseTagLocationItem,
+  WarehouseTagBaselineItem,
 } from "@/features/audits/types/audit";
 import { useAuthSession } from "@/features/auth/hooks/useAuthSession";
 import { saveAuditReportSession } from "@/features/reports/state/auditReportSessionStore";
@@ -43,6 +44,7 @@ type PausedAuditSnapshot = {
   items: AuditScanItem[];
   expectedAssetCount: number;
   updatedAt: string;
+  yetToScanItems?: AuditScanItem[];
 };
 
 type PendingMissingAuditItem = AuditScanItem & {
@@ -609,11 +611,12 @@ function getLiveSummaryFromItems(
   scannedOverride?: number
 ): AuditSummary {
   const summary = getSummaryFromItems(items, scannedOverride);
-  const missing = Math.max(summary.missing, expectedCount - summary.found, 0);
+  const pending = Math.max(expectedCount - summary.found, 0);
 
   return {
     ...summary,
-    missing,
+    missing: summary.missing,
+    pending,
     scanned: summary.found + summary.extra,
     expected: expectedCount,
   };
@@ -924,6 +927,8 @@ function getReportAssetTitle(
     pickString(assetRecord, ["ProductName", "Title", "Name", "ItemName"]) ??
     (tone === "missing"
       ? "Missing Asset"
+      : tone === "pending"
+        ? "Expected Asset"
       : tone === "extra"
         ? "Extra Asset"
         : `RFID Asset ${tagId}`)
@@ -1011,6 +1016,8 @@ function mapReportAssetToAuditItem(
     icon:
       tone === "missing"
         ? "briefcase"
+        : tone === "pending"
+          ? "briefcase"
         : tone === "extra"
           ? "plus-circle"
           : "plus-square",
@@ -1033,11 +1040,12 @@ function mergeAuditSummaries(reports: LatestAuditReport[]): AuditSummary {
     (summary, report) => ({
       found: summary.found + report.summary.found,
       missing: summary.missing + report.summary.missing,
+      pending: (summary.pending ?? 0) + (report.summary.pending ?? 0),
       extra: summary.extra + report.summary.extra,
       scanned: summary.scanned + report.summary.scanned,
       expected: (summary.expected ?? 0) + (report.summary.expected ?? 0),
     }),
-    { found: 0, missing: 0, extra: 0, scanned: 0, expected: 0 }
+    { found: 0, missing: 0, pending: 0, extra: 0, scanned: 0, expected: 0 }
   );
 }
 
@@ -1288,6 +1296,8 @@ export function useAuditScanState() {
   const stagedLookupsRef = useRef(new Map<string, StagedAssetLookup>());
   const scannedTagIdsRef = useRef(new Set<string>());
   const expectedTagIdsRef = useRef(new Set<string>());
+  const expectedAssetsRef = useRef<WarehouseTagBaselineItem[]>([]);
+  const [yetToScanItems, setYetToScanItems] = useState<AuditScanItem[]>([]);
   const auditPhaseRef = useRef<AuditPhase>("idle");
   const auditWarehouseIdRef = useRef<string | null>(null);
   const auditWarehouseLabelsRef = useRef(new Map<string, string>());
@@ -1581,11 +1591,11 @@ export function useAuditScanState() {
     }
 
     if (auditPhase === "paused" || auditPhase === "submitting" || auditPhase === "submitError") {
-      return frozenItems;
+      return auditPhase === "paused" ? [...frozenItems, ...yetToScanItems] : frozenItems;
     }
 
     return liveItems;
-  }, [auditPhase, frozenItems, liveItems, reportItems]);
+  }, [auditPhase, frozenItems, liveItems, reportItems, yetToScanItems]);
 
   // Chooses the correct summary source so progress cards stay stable after submit or retry states.
   const summary = useMemo(() => {
@@ -1598,11 +1608,14 @@ export function useAuditScanState() {
     }
 
     if (auditPhase === "paused" || auditPhase === "submitting" || auditPhase === "submitError") {
-      return getLiveSummaryFromItems(
+      const liveSummary = getLiveSummaryFromItems(
         frozenItems,
         expectedAssetCount,
         submittedTagIds.length || frozenItems.length
       );
+      return auditPhase === "paused"
+        ? { ...liveSummary, missing: 0, pending: yetToScanItems.length }
+        : liveSummary;
     }
 
     return getLiveSummaryFromItems(liveItems, expectedAssetCount);
@@ -1613,6 +1626,7 @@ export function useAuditScanState() {
     liveItems,
     reportSummary,
     submittedTagIds,
+    yetToScanItems,
   ]);
 
   const clearScanSession = useCallback((nextPhase: AuditPhase = "idle") => {
@@ -1643,6 +1657,8 @@ export function useAuditScanState() {
     setExpectedAssetCount(0);
     setAuditMqttMachineId(null);
     expectedTagIdsRef.current = new Set<string>();
+    expectedAssetsRef.current = [];
+    setYetToScanItems([]);
     setSubmitError(null);
     setConnectionStatus("idle");
     setAuditPhase(nextPhase);
@@ -1677,6 +1693,17 @@ export function useAuditScanState() {
     setAuditApiSessionId(snapshot.sessionId);
     setAuditMqttMachineId(snapshot.machineId ?? null);
     setExpectedAssetCount(snapshot.expectedAssetCount);
+    const scannedKeys = new Set(snapshot.tagIds.map((id) => getTagKey(id)));
+    const pendingItems = snapshot.yetToScanItems ?? expectedAssetsRef.current
+      .filter((asset) => !scannedKeys.has(getTagKey(asset.TagId)))
+      .map((asset): AuditScanItem => ({
+        id: String(asset.TagId),
+        title: asset.ProductName?.trim() || "Expected asset",
+        subtitle: `${asset.TagId} - Yet to scan`,
+        tone: "pending",
+        icon: "briefcase",
+      }));
+    setYetToScanItems(pendingItems);
     setSubmitError(null);
     setConnectionStatus("idle");
     setAuditPhase("paused");
@@ -1742,6 +1769,7 @@ export function useAuditScanState() {
       });
 
       expectedTagIdsRef.current = seen;
+      expectedAssetsRef.current = warehouseAssets;
       setExpectedAssetCount(warehouseAssets.length);
       setSubmitError(null);
       const pausedSnapshots = await loadPausedAuditSnapshots(user?.employeeId);
@@ -1846,6 +1874,7 @@ export function useAuditScanState() {
 
     const currentExpectedCount = expectedAssetCount;
     const currentExpectedTagIds = new Set(expectedTagIdsRef.current);
+    const currentExpectedAssets = [...expectedAssetsRef.current];
     const isResumingPausedAudit = auditPhase === "paused";
     const warehouseNumericId = parseNumericId(warehouseId);
     const nextAuditSessionId = auditApiSessionId ?? createAuditSessionId();
@@ -1853,6 +1882,7 @@ export function useAuditScanState() {
     if (!isResumingPausedAudit) {
       clearScanSession("scanning");
       expectedTagIdsRef.current = currentExpectedTagIds;
+      expectedAssetsRef.current = currentExpectedAssets;
     } else {
       const resumeStagingList =
         submittedStagingList.length > 0
@@ -1879,13 +1909,12 @@ export function useAuditScanState() {
           const referenceId = await apiService.submitScannedAuditTags(
             resumeSessionId,
             resumeStagingList,
-            1
+            0
           );
-
-          if (referenceId) {
-            await apiService.getWarehouseAuditData(referenceId);
-            setSubmittedReferenceId(referenceId);
-          }
+          appLogger.info("AuditScan", "Resumed paused staging without finalizing its report.", {
+            warehouseId,
+            referenceId,
+          });
         } catch (error) {
           appLogger.warn("AuditScan", "Resume status update failed; continuing local scan session.", {
             warehouseId,
@@ -1958,6 +1987,7 @@ export function useAuditScanState() {
 
     const currentExpectedCount = expectedAssetCount;
     const currentExpectedTagIds = new Set(expectedTagIdsRef.current);
+    const currentExpectedAssets = [...expectedAssetsRef.current];
     const nextAuditSessionId = createAuditSessionId();
     const wasScanning = auditPhase === "scanning";
 
@@ -1968,6 +1998,7 @@ export function useAuditScanState() {
       await removePausedAuditSnapshot(user?.employeeId, auditWarehouseId);
       clearScanSession(wasScanning ? "idle" : "scanning");
       expectedTagIdsRef.current = currentExpectedTagIds;
+      expectedAssetsRef.current = currentExpectedAssets;
       setAuditApiSessionId(nextAuditSessionId);
       setAuditWarehouseId(auditWarehouseId);
       setAuditMqttMachineId(normalizedMachineId);
@@ -2403,6 +2434,16 @@ export function useAuditScanState() {
         warehouseId
       );
       const snapshotItems = buildSnapshotItems(tagIds, liveItems);
+      const scannedKeys = new Set(tagIds.map((tagId) => getTagKey(tagId)).filter(Boolean));
+      const pendingItems = expectedAssetsRef.current
+        .filter((asset) => !scannedKeys.has(getTagKey(asset.TagId)))
+        .map((asset): AuditScanItem => ({
+          id: String(asset.TagId),
+          title: asset.ProductName?.trim() || "Expected asset",
+          subtitle: `${asset.TagId} - Yet to scan`,
+          tone: "pending",
+          icon: "briefcase",
+        }));
 
       if (!auditApiSessionId) {
         setAuditApiSessionId(sessionId);
@@ -2417,6 +2458,7 @@ export function useAuditScanState() {
         stagingList,
         items: snapshotItems,
         expectedAssetCount,
+        yetToScanItems: pendingItems,
         updatedAt: new Date().toISOString(),
       });
 
@@ -2424,6 +2466,44 @@ export function useAuditScanState() {
       setSubmittedMatchedTagIds(tagIds);
       setSubmittedStagingList(stagingList);
       setFrozenItems(snapshotItems);
+      setYetToScanItems(pendingItems);
+      const pausedReport: LatestAuditReport = {
+        title: "Audit Progress",
+        location: getStoredWarehouseLabel(auditWarehouseId, auditWarehouseLabelsRef.current),
+        mobileMeta: `Paused - ${formatAuditObservedAt(new Date())}`,
+        desktopMeta: `Paused - ${formatAuditObservedAt(new Date())}`,
+        status: "Paused",
+        sessionId,
+        referenceId: null,
+        observedAt: formatAuditObservedAt(new Date()),
+        summary: {
+          found: snapshotItems.filter((item) => item.tone === "found").length,
+          missing: 0,
+          pending: pendingItems.length,
+          extra: snapshotItems.filter((item) => item.tone === "extra").length,
+          scanned: tagIds.length,
+          expected: expectedAssetCount,
+        },
+        items: [...snapshotItems, ...pendingItems],
+      };
+      const previousWarehouseReports = completedWarehouseReportsRef.current
+        .slice(0, activeWarehouseIndex)
+        .filter((report): report is LatestAuditReport => Boolean(report));
+      const displayPausedReport = auditWarehouseIds.length > 1
+        ? {
+            ...buildCombinedWarehouseReport(
+              [...previousWarehouseReports, pausedReport],
+              auditWarehouseIds,
+              auditWarehouseLabelsRef.current,
+              pausedReport.observedAt ?? formatAuditObservedAt(new Date()),
+              sessionId
+            ),
+            title: "Multi-Warehouse Audit Progress",
+            status: "Paused",
+          }
+        : pausedReport;
+      latestReportRef.current = displayPausedReport;
+      setLatestAuditReport(displayPausedReport);
       setConnectionStatus("idle");
       setAuditPhase("paused");
       mqttService.disconnectMqtt();
@@ -2445,10 +2525,12 @@ export function useAuditScanState() {
       setIsPausingAudit(false);
     }
   }, [
+    activeWarehouseIndex,
     auditApiSessionId,
     auditPhase,
     auditMqttMachineId,
     auditWarehouseId,
+    auditWarehouseIds,
     expectedAssetCount,
     isPausingAudit,
     liveItems,

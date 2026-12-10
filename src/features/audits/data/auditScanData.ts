@@ -1,4 +1,4 @@
-export type AuditItemTone = "found" | "missing" | "extra";
+export type AuditItemTone = "found" | "missing" | "extra" | "pending";
 
 export type AuditScanItem = {
   id: string;

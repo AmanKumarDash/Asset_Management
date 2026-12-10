@@ -29,6 +29,8 @@ function getStatusColor(tone: string) {
       return "#dff3d5";
     case "missing":
       return "#fee7e6";
+    case "pending":
+      return "#dbeafe";
     default:
       return "#fef2e6";
   }
@@ -40,6 +42,8 @@ function getStatusText(tone: string) {
       return "Found";
     case "missing":
       return "Missing";
+    case "pending":
+      return "Yet to scan";
     default:
       return "Extra";
   }
@@ -122,8 +126,7 @@ function generateExtraItems(items: LatestAuditReportWarehouseSection["items"]) {
 function generateWarehouseSections(report: LatestAuditReport) {
   return getReportSections(report)
     .map((section) => {
-      const expected =
-        section.summary.expected ?? section.summary.found + section.summary.missing;
+      const expected = section.summary.expected ?? section.summary.found + section.summary.missing + (section.summary.pending ?? 0);
 
       return `
         <section class="warehouse-section">
@@ -132,7 +135,7 @@ function generateWarehouseSections(report: LatestAuditReport) {
               <h2>${section.warehouseName}</h2>
             </div>
             <div class="warehouse-counts">
-              Found ${section.summary.found} &nbsp; Missing ${section.summary.missing} &nbsp; Extra ${section.summary.extra} &nbsp; Expected ${expected}
+              Found ${section.summary.found} &nbsp; Missing ${section.summary.missing} ${section.summary.pending ? `&nbsp; Yet to scan ${section.summary.pending}` : ""} &nbsp; Extra ${section.summary.extra} &nbsp; Expected ${expected}
             </div>
           </div>
 
@@ -183,7 +186,7 @@ function buildPdfHtml(report: LatestAuditReport, auditedBy: string) {
   const createdDate = formatDate(new Date());
   const totalExpected =
     report.summary.expected ??
-    report.summary.found + report.summary.missing + report.summary.extra;
+    report.summary.found + report.summary.missing + (report.summary.pending ?? 0) + report.summary.extra;
 
   return `
     <!DOCTYPE html>
@@ -273,6 +276,7 @@ function buildPdfHtml(report: LatestAuditReport, auditedBy: string) {
         }
         .found { background: #eaf5db; }
         .missing { background: #fce8e8; }
+        .pending { background: #dbeafe; }
         .extra { background: #fff4e5; }
         .expected { background: #f3f4f6; }
         h2 {
@@ -387,6 +391,10 @@ function buildPdfHtml(report: LatestAuditReport, auditedBy: string) {
             <strong>Items Missing</strong>
             <div class="summary-value">${report.summary.missing}</div>
           </div>
+          ${report.summary.pending || report.status !== "Completed" ? `<div class="summary-card pending">
+            <strong>Yet to scan</strong>
+            <div class="summary-value">${report.summary.pending ?? 0}</div>
+          </div>` : ""}
           <div class="summary-card extra">
             <strong>Extra Items</strong>
             <div class="summary-value">${report.summary.extra}</div>

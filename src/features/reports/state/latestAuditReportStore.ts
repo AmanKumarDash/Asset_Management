@@ -42,6 +42,7 @@ export type LatestAuditReportExcelRow = {
   quantity: string;
   auditStart: string;
   auditEnd: string;
+  auditStatus?: string;
 };
 
 let latestAuditReport: LatestAuditReport | null = null;

@@ -443,6 +443,10 @@ function getReportAssetSubtitle(
     return `${tagId} - Expected asset not scanned`;
   }
 
+  if (tone === "pending") {
+    return "Yet to scan";
+  }
+
   if (tone === "extra") {
     return `${tagId} - Found during audit but not expected`;
   }
@@ -476,6 +480,8 @@ function mapReportAssetToAuditItem(
     icon:
       tone === "missing"
         ? "briefcase"
+        : tone === "pending"
+          ? "briefcase"
         : tone === "extra"
           ? "plus-circle"
           : "plus-square",
@@ -667,6 +673,7 @@ function buildExcelRowsFromReportItems(
     quantity: "1",
     auditStart: observedAt ?? "",
     auditEnd: observedAt ?? "",
+    auditStatus: item.tone === "pending" ? "Yet to scan" : item.tone === "missing" ? "Missing" : item.tone === "extra" ? "Extra" : "Found",
   }));
 }
 

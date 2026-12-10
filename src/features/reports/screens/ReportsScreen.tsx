@@ -199,6 +199,8 @@ function getToneStyles(tone: AuditItemTone) {
         badgeText: "#D64545",
         label: "Missing",
       };
+    case "pending":
+      return { iconBg: "#DBEAFE", icon: "#1D4ED8", badgeBg: "#DBEAFE", badgeText: "#1D4ED8", label: "Yet to scan" };
     default:
       return {
         iconBg: "#FFF1DB",
@@ -271,7 +273,7 @@ function WarehouseSectionHeader({
   mobile?: boolean;
 }) {
   const expected =
-    section.summary.expected ?? section.summary.found + section.summary.missing;
+    section.summary.expected ?? section.summary.found + section.summary.missing + (section.summary.pending ?? 0);
 
   return (
     <View
@@ -294,7 +296,8 @@ function WarehouseSectionHeader({
           className={`${mobile ? "mt-2" : ""} text-xs font-medium`}
           style={{ color: adminTheme.slateSoft }}
         >
-          Found {section.summary.found} / Missing {section.summary.missing} / Extra{" "}
+          Found {section.summary.found} / Missing {section.summary.missing}
+          {section.summary.pending ? ` / Yet to scan ${section.summary.pending}` : ""} / Extra{" "}
           {section.summary.extra} / Expected {expected}
         </Text>
       </View>
@@ -925,7 +928,7 @@ function SummaryCard({
   report: LatestAuditReport;
   mobile?: boolean;
 }) {
-  const expected = report.summary.expected ?? report.summary.found + report.summary.missing;
+  const expected = report.summary.expected ?? report.summary.found + report.summary.missing + (report.summary.pending ?? 0);
 
   return (
     <View
@@ -960,6 +963,9 @@ function SummaryCard({
         <View className={`${mobile ? "flex-1" : "mt-6 w-full"}`}>
           <SummaryLegendRow label="Found" value={report.summary.found} color="#467A13" />
           <SummaryLegendRow label="Missing" value={report.summary.missing} color="#E34D45" />
+          {report.summary.pending || report.status !== "Completed" ? (
+            <SummaryLegendRow label="Yet to scan" value={report.summary.pending ?? 0} color="#1D4ED8" />
+          ) : null}
           <SummaryLegendRow label="Extra" value={report.summary.extra} color="#C47E17" />
           <SummaryLegendRow label="Scanned" value={report.summary.scanned} color={adminTheme.primary} />
           <SummaryLegendRow label="Expected" value={expected} color="#D4D4D8" />

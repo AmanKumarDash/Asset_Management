@@ -11,11 +11,13 @@ import { BarcodeScanningResult, CameraView, useCameraPermissions } from "expo-ca
 import { ComponentProps, useEffect, useMemo, useRef } from "react";
 import {
   Pressable,
+  Alert,
   ScrollView,
   Modal,
   Text,
   TextInput,
   View,
+  Platform,
   useWindowDimensions,
 } from "react-native";
 import {
@@ -45,6 +47,14 @@ function getToneStyles(tone: AuditItemTone) {
         statusBg: "#FCE8E8",
         statusIcon: "#D64545",
       };
+    case "pending":
+      return {
+        dot: "#2563EB",
+        iconBg: "#DBEAFE",
+        icon: "#1D4ED8",
+        statusBg: "#DBEAFE",
+        statusIcon: "#2563EB",
+      };
     default:
       return {
         dot: "#C78A2A",
@@ -57,12 +67,14 @@ function getToneStyles(tone: AuditItemTone) {
 }
 
 // Chooses the small status icon for a scan list row depending on the result tone.
-function getStatusIconName(tone: AuditItemTone): "check" | "x" | "plus" {
+function getStatusIconName(tone: AuditItemTone): "check" | "x" | "plus" | "clock" {
   switch (tone) {
     case "found":
       return "check";
     case "missing":
       return "x";
+    case "pending":
+      return "clock";
     default:
       return "plus";
   }
@@ -79,7 +91,7 @@ function getSubmitButtonLabel(phase: AuditPhase) {
   }
 
   if (phase === "paused") {
-    return "Submit Saved Audit";
+    return "Complete & Submit Saved Audit";
   }
 
   if (phase === "submitError") {
@@ -212,6 +224,7 @@ function LegendRow() {
   const items = [
     { label: "Found", tone: "found" as const },
     { label: "Missing", tone: "missing" as const },
+    { label: "Yet to scan", tone: "pending" as const },
     { label: "Extra", tone: "extra" as const },
   ];
 
@@ -480,7 +493,7 @@ function CameraBarcodeFeed({
       {candidateValue ? (
         <View className="mt-2 rounded-md p-3" style={{ backgroundColor: "#FFF1DB" }}>
           <View className="flex-row items-center">
-            <Feather name="scan" size={16} color="#B97818" />
+            <Feather name="crosshair" size={16} color="#B97818" />
             <Text numberOfLines={1} className="ml-2 flex-1 text-xs font-semibold" style={{ color: "#81500E" }}>
               Detected: {candidateValue}
             </Text>
@@ -1147,7 +1160,28 @@ function SubmitActionButton({
 
   return (
     <Pressable
-      onPress={onSubmitAudit}
+      onPress={() => {
+        if (phase === "paused") {
+          const confirmationMessage =
+            "Unscanned expected assets will be finalized as Missing in the report.";
+          if (Platform.OS === "web") {
+            if (typeof window !== "undefined" && window.confirm(confirmationMessage)) {
+              onSubmitAudit();
+            }
+            return;
+          }
+          Alert.alert(
+            "Complete this warehouse audit?",
+            confirmationMessage,
+            [
+              { text: "Keep paused", style: "cancel" },
+              { text: "Complete audit", style: "destructive", onPress: onSubmitAudit },
+            ]
+          );
+          return;
+        }
+        onSubmitAudit();
+      }}
       disabled={disabled}
       className={`items-center rounded-[14px] ${
         mobile ? "px-5 py-4" : "px-4 py-4"
@@ -1339,6 +1373,7 @@ function DesktopProgressCard({
   scanned,
   found,
   missing,
+  pending,
   extra,
   canSubmit,
   canPause,
@@ -1356,6 +1391,7 @@ function DesktopProgressCard({
   scanned: number;
   found: number;
   missing: number;
+  pending: number;
   extra: number;
   canSubmit: boolean;
   canPause: boolean;
@@ -1373,7 +1409,7 @@ function DesktopProgressCard({
 
   const cards = [
     { label: "Found", value: found, bg: "#EAF5DB", text: "#5D8B1F" },
-    { label: "Missing", value: missing, bg: "#FCE8E8", text: "#C0392B" },
+    { label: phase === "submitted" ? "Missing" : "Yet to scan", value: phase === "submitted" ? missing : pending, bg: phase === "submitted" ? "#FCE8E8" : "#DBEAFE", text: phase === "submitted" ? "#C0392B" : "#1D4ED8" },
     { label: "Extra", value: extra, bg: "#FFF1DB", text: "#B7791F" },
   ] as const;
 
@@ -1530,15 +1566,19 @@ function WarehouseSelectionNotice({
 function MobileAuditProgressSummary({
   found,
   missing,
+  pending,
+  phase,
   extra,
 }: {
   found: number;
   missing: number;
+  pending: number;
+  phase: AuditPhase;
   extra: number;
 }) {
   const cards = [
     { label: "Found", value: found, bg: "#EAF5DB", text: "#5D8B1F" },
-    { label: "Missing", value: missing, bg: "#FCE8E8", text: "#C0392B" },
+    { label: phase === "submitted" ? "Missing" : "Yet to scan", value: phase === "submitted" ? missing : pending, bg: phase === "submitted" ? "#FCE8E8" : "#DBEAFE", text: phase === "submitted" ? "#C0392B" : "#1D4ED8" },
     { label: "Extra", value: extra, bg: "#FFF1DB", text: "#B7791F" },
   ] as const;
 
@@ -1750,7 +1790,9 @@ function MobileAuditScan() {
             <MobileAuditProgressSummary
               found={summary.found}
               missing={summary.missing}
+              pending={summary.pending ?? 0}
               extra={summary.extra}
+              phase={auditPhase}
             />
           </View>
 
@@ -1830,7 +1872,7 @@ function MobileAuditScan() {
                       className="mt-2 w-full rounded-[16px] border bg-white"
                       style={{ borderColor: adminTheme.border }}
                     >
-                      {(["all", "found", "missing", "extra"] as StatusFilter[]).map(
+                      {(["all", "found", "missing", "pending", "extra"] as StatusFilter[]).map(
                         (option) => (
                           <Pressable
                             key={option}
@@ -2178,6 +2220,7 @@ function DesktopAuditScan({ width }: { width: number }) {
                 scanned={summary.scanned}
                 found={summary.found}
                 missing={summary.missing}
+                pending={summary.pending ?? 0}
                 extra={summary.extra}
                 canSubmit={canSubmit}
                 canPause={canPause}
@@ -2256,7 +2299,7 @@ function DesktopAuditScan({ width }: { width: number }) {
                           className="absolute right-0 mt-2 w-44 rounded-[16px] border bg-white shadow"
                           style={{ borderColor: adminTheme.border }}
                         >
-                          {(["all", "found", "missing", "extra"] as StatusFilter[]).map(
+                          {(["all", "found", "missing", "pending", "extra"] as StatusFilter[]).map(
                             (option) => (
                               <Pressable
                                 key={option}

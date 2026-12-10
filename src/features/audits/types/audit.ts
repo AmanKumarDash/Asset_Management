@@ -8,11 +8,12 @@ export type AuditPhase =
   | "submitted"
   | "submitError";
 
-export type AuditReportTone = "found" | "missing" | "extra";
+export type AuditReportTone = "found" | "missing" | "extra" | "pending";
 
 export type AuditSummary = {
   found: number;
   missing: number;
+  pending?: number;
   extra: number;
   scanned: number;
   expected?: number;

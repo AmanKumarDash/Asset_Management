@@ -19,6 +19,7 @@ const EXCEL_HEADERS = [
   "Quantity",
   "Audit Start",
   "Audit End",
+  "Audit Status",
 ] as const;
 
 function escapeCell(value: string | number | null | undefined) {
@@ -93,6 +94,7 @@ function buildFallbackRows(report: LatestAuditReport): LatestAuditReportExcelRow
       quantity: "1",
       auditStart: section.observedAt ?? report.observedAt ?? "",
       auditEnd: section.observedAt ?? report.observedAt ?? "",
+      auditStatus: item.tone === "pending" ? "Yet to scan" : item.tone === "missing" ? "Missing" : item.tone === "extra" ? "Extra" : "Found",
     }))
   );
 }
@@ -118,7 +120,9 @@ function getExcelRows(report: LatestAuditReport): LatestAuditReportExcelRow[] {
 
 function buildExcelHtml(report: LatestAuditReport) {
   const rows = getExcelRows(report);
-  const headerHtml = EXCEL_HEADERS.map(
+  const includeAuditStatus = report.status !== "Completed";
+  const headers = includeAuditStatus ? EXCEL_HEADERS : EXCEL_HEADERS.slice(0, -1);
+  const headerHtml = headers.map(
     (header) => `<th>${escapeCell(header)}</th>`
   ).join("");
   const rowHtml = rows
@@ -136,6 +140,7 @@ function buildExcelHtml(report: LatestAuditReport) {
           <td>${escapeCell(row.quantity)}</td>
           <td>${escapeCell(row.auditStart)}</td>
           <td>${escapeCell(row.auditEnd)}</td>
+          ${includeAuditStatus ? `<td>${escapeCell(row.auditStatus ?? report.status)}</td>` : ""}
         </tr>
       `
     )
